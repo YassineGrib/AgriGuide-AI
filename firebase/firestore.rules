@@ -1,0 +1,109 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
+    }
+
+    function isActiveUser() {
+      return isSignedIn() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status != 'suspended'
+      );
+    }
+
+    // Farmer / Admin user profiles
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) &&
+        request.resource.data.role == 'farmer' &&
+        request.resource.data.status == 'active';
+      allow update: if isAdmin() || (
+        isOwner(userId) &&
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.status == resource.data.status
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Tomato plots belonging to farmers
+    match /plots/{plotId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin() || (isActiveUser() && resource.data.userId == request.auth.uid);
+    }
+
+    // Service records (irrigation, disease scans, harvest, yield, feasibility, chat)
+    match /irrigation_records/{recordId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /disease_scans/{scanId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      allow update: if isAdmin(); // Only admin/agronomist verifies or corrects AI diagnosis
+      allow delete: if isAdmin() || (isActiveUser() && resource.data.userId == request.auth.uid);
+    }
+
+    match /harvest_records/{recordId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /yield_records/{recordId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /feasibility_records/{recordId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /chat_messages/{messageId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin() || (isActiveUser() && resource.data.userId == request.auth.uid);
+    }
+
+    // Public tomato catalog & knowledge base (Admin writable)
+    match /varieties/{varietyId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /disease_guides/{guideId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /seasonal_tips/{tipId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Broadcast alerts (All or per Wilaya)
+    match /broadcast_alerts/{alertId} {
+      allow read: if isSignedIn() || true;
+      allow write: if isAdmin();
+    }
+  }
+}
